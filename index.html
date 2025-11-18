@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Angry Wasps vs Suns</title>
+  <!-- Tailwind CSS v3 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome -->
+  <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#e74c3c',
+            secondary: '#f39c12',
+            background: '#7f8c8d',
+          }
+        }
+      }
+    }
+  </script>
+  <style type="text/tailwindcss">
+    @layer utilities {
+      .game-container {
+        position: relative;
+        overflow: hidden;
+        background-color: #7f8c8d;
+        background-image: linear-gradient(to bottom, #7f8c8d 0%, #bdc3c7 100%);
+      }
+      .level-info {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        z-index: 20;
+        background-color: rgba(0, 0, 0, 0.5);
+        border-radius: 10px;
+        padding: 10px;
+        color: white;
+      }
+      .game-over {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        z-index: 30;
+        background-color: rgba(0, 0, 0, 0.8);
+        border-radius: 20px;
+        padding: 30px;
+        color: white;
+        text-align: center;
+        display: none;
+      }
+      .btn-restart {
+        background-color: #e74c3c;
+        color: white;
+        border: none;
+        padding: 10px 20px;
+        border-radius: 5px;
+        font-size: 18px;
+        cursor: pointer;
+        margin-top: 20px;
+      }
+    }
+  </style>
+</head>
+<body class="bg-gray-100 font-sans">
+  <div class="container mx-auto px-4 py-8">
+    <header class="text-center mb-8">
+      <h1 class="text-4xl font-bold text-primary">Angry Wasps vs Suns</h1>
+      <p class="text-gray-600 mt-2">Drag and release to launch wasps from right to left!</p>
+    </header>
+    
+    <div class="game-container rounded-lg shadow-lg mx-auto" style="width: 800px; height: 500px;">
+      <canvas id="gameCanvas" width="800" height="500" class="absolute top-0 left-0"></canvas>
+      
+      <div class="level-info">
+        <div class="flex justify-between items-center">
+          <span class="text-lg font-bold">Wasps: <span id="birdsRemaining">3</span></span>
+          <span class="text-lg font-bold">Score: <span id="score">0</span></span>
+        </div>
+      </div>
+      
+      <div class="game-over" id="gameOver">
+        <h2 class="text-3xl font-bold mb-4">Game Over</h2>
+        <p class="text-xl mb-2">Your Score: <span id="finalScore">0</span></p>
+        <button class="btn-restart" id="restartButton">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Game configuration
+    const config = {
+      gravity: 0.6,
+      friction: 0.99,
+      restitution: 0.6,
+      waspRadius: 20,
+      sunRadius: 30,
+      slingshotX: 650,
+      slingshotY: 350,
+      maxDragDistance: 120,
+      powerMultiplier: 1.2,
+      birdsPerLevel: 7
+    };
+
+    // Game objects
+    let canvas, ctx;
+    let wasp, suns = [];
+    let isDragging = false;
+    let dragStartX, dragStartY;
+    let waspsRemaining = config.birdsPerLevel;
+    let score = 0;
+    let gameState = 'playing'; // 'playing', 'gameOver'
+    
+    // Initialize the game
+    function init() {
+      canvas = document.getElementById('gameCanvas');
+      ctx = canvas.getContext('2d');
+      
+      // Set up event listeners
+      canvas.addEventListener('mousedown', handleMouseDown);
+      canvas.addEventListener('mousemove', handleMouseMove);
+      canvas.addEventListener('mouseup', handleMouseUp);
+      canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+      canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+      canvas.addEventListener('touchend', handleTouchUp);
+      
+      document.getElementById('restartButton').addEventListener('click', restartGame);
+      
+      // Start the game
+      setupLevel();
+      animate();
+    }
+    
+    // Set up the level
+    function setupLevel() {
+      // Reset game objects
+      suns = [];
+      waspsRemaining = config.birdsPerLevel;
+      
+      // Create wasp
+      createWasp();
+      
+      // Create suns (hanging from ropes)
+      const sunCount = 3 + Math.floor(Math.random() * 2); // 3-4 suns per level
+      for (let i = 0; i < sunCount; i++) {
+        // Random position for suns on the left side
+        const x = 100 + Math.random() * 200;
+        const y = 150 + Math.random() * 100;
+        
+        suns.push({
+          x: x,
+          y: y,
+          vx: 0,
+          vy: 0,
+          radius: config.sunRadius,
+          health: 100,
+          glowIntensity: 1.0,
+          glowDirection: 1,
+          // Rope properties
+          ropeLength: 100 + Math.random() * 50,
+          ropeAnchorX: x,
+          ropeAnchorY: y - 100 - Math.random() * 50,
+          ropeSegmentCount: 10,
+          ropeSegments: []
+        });
+        
+        // Initialize rope segments
+        const sun = suns[suns.length - 1];
+        const segmentLength = sun.ropeLength / sun.ropeSegmentCount;
+        
+        for (let j = 0; j < sun.ropeSegmentCount; j++) {
+          sun.ropeSegments.push({
+            x: sun.ropeAnchorX,
+            y: sun.ropeAnchorY + j * segmentLength,
+            angle: 0
+          });
+        }
+      }
+      
+      // Update UI
+      document.getElementById('birdsRemaining').textContent = waspsRemaining;
+      document.getElementById('score').textContent = score;
+    }
+    
+    // Create a new wasp
+    function createWasp() {
+      wasp = {
+        x: config.slingshotX - 15,
+        y: config.slingshotY - 15,
+        vx: 0,
+        vy: 0,
+        radius: config.waspRadius,
+        color: '#f1c40f', // Yellow color
+        stripeColor: '#2c3e50', // Dark color for stripes
+        launched: false
+      };
+    }
+    
+    // Handle mouse down event
+    function handleMouseDown(e) {
+      if (gameState !== 'playing' || wasp.launched) return;
+      
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      
+      // Check if mouse is over the wasp
+      const dx = mouseX - wasp.x;
+      const dy = mouseY - wasp.y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      
+      if (distance <= wasp.radius) {
+        isDragging = true;
+        dragStartX = mouseX;
+        dragStartY = mouseY;
+        wasp.vx = 0;
+        wasp.vy = 0;
+      }
+    }
+    
+    // Handle mouse move event
+    function handleMouseMove(e) {
+      if (!isDragging || gameState !== 'playing' || wasp.launched) return;
+      
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      
+      // Calculate drag distance and direction
+      let dx = mouseX - config.slingshotX;
+      let dy = mouseY - config.slingshotY;
+      let distance = Math.sqrt(dx * dx + dy * dy);
+      
+      // Limit drag distance
+      if (distance > config.maxDragDistance) {
+        const angle = Math.atan2(dy, dx);
+        dx = Math.cos(angle) * config.maxDragDistance;
+        dy = Math.sin(angle) * config.maxDragDistance;
+        distance = config.maxDragDistance;
+      }
+      
+      // Update wasp position
+      wasp.x = config.slingshotX + dx;
+      wasp.y = config.slingshotY + dy;
+    }
+    
+    // Handle mouse up event
+    function handleMouseUp() {
+      if (!isDragging || gameState !== 'playing' || wasp.launched) return;
+      
+      isDragging = false;
+      
+      // Calculate launch velocity (reverse direction for right to left)
+      const dx = wasp.x - config.slingshotX;
+      const dy = wasp.y - config.slingshotY;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      
+      if (distance > 10) { // Only launch if dragged enough
+        const angle = Math.atan2(dy, dx);
+        const power = (distance / config.maxDragDistance) * config.powerMultiplier;
+        
+        // Launch to the left (negative x direction)
+        wasp.vx = -Math.cos(angle) * distance * power;
+        wasp.vy = Math.sin(angle) * distance * power;
+        wasp.launched = true;
+      } else {
+        // Reset wasp position if not dragged enough
+        wasp.x = config.slingshotX;
+        wasp.y = config.slingshotY;
+      }
+    }
+    
+    // Handle touch start event
+    function handleTouchStart(e) {
+      e.preventDefault();
+      if (gameState !== 'playing' || wasp.launched) return;
+      
+      const rect = canvas.getBoundingClientRect();
+      const touch = e.touches[0];
+      const touchX = touch.clientX - rect.left;
+      const touchY = touch.clientY - rect.top;
+      
+      // Check if touch is over the wasp
+      const dx = touchX - wasp.x;
+      const dy = touchY - wasp.y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      
+      if (distance <= wasp.radius) {
+        isDragging = true;
+        dragStartX = touchX;
+        dragStartY = touchY;
+        wasp.vx = 0;
+        wasp.vy = 0;
+      }
+    }
+    
+    // Handle touch move event
+    function handleTouchMove(e) {
+      e.preventDefault();
+      if (!isDragging || gameState !== 'playing' || wasp.launched) return;
+      
+      const rect = canvas.getBoundingClientRect();
+      const touch = e.touches[0];
+      const touchX = touch.clientX - rect.left;
+      const touchY = touch.clientY - rect.top;
+      
+      // Calculate drag distance and direction
+      let dx = touchX - config.slingshotX;
+      let dy = touchY - config.slingshotY;
+      let distance = Math.sqrt(dx * dx + dy * dy);
+      
+      // Limit drag distance
+      if (distance > config.maxDragDistance) {
+        const angle = Math.atan2(dy, dx);
+        dx = Math.cos(angle) * config.maxDragDistance;
+        dy = Math.sin(angle) * config.maxDragDistance;
+        distance = config.maxDragDistance;
+      }
+      
+      // Update wasp position
+      wasp.x = config.slingshotX + dx;
+      wasp.y = config.slingshotY + dy;
+    }
+    
+    // Handle touch up event
+    function handleTouchUp(e) {
+      e.preventDefault();
+      if (!isDragging || gameState !== 'playing' || wasp.launched) return;
+      
+      isDragging = false;
+      
+      // Calculate launch velocity (reverse direction for right to left)
+      const dx = wasp.x - config.slingshotX;
+      const dy = wasp.y - config.slingshotY;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      
+      if (distance > 10) { // Only launch if dragged enough
+        const angle = Math.atan2(dy, dx);
+        const power = (distance / config.maxDragDistance) * config.powerMultiplier;
+        
+        // Launch to the left (negative x direction)
+        wasp.vx = -Math.cos(angle) * distance * power;
+        wasp.vy = Math.sin(angle) * distance * power;
+        wasp.launched = true;
+      } else {
+        // Reset wasp position if not dragged enough
+        wasp.x = config.slingshotX;
+        wasp.y = config.slingshotY;
+      }
+    }
+    
+    // Check for collisions between wasp and suns
+    function checkWaspSunCollisions() {
+      if (!wasp || !wasp.launched) return;
+      
+      suns.forEach((sun, sunIndex) => {
+        const dx = sun.x - wasp.x;
+        const dy = sun.y - wasp.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        
+        if (distance < wasp.radius + sun.radius) {
+          // Calculate collision response
+          const angle = Math.atan2(dy, dx);
+          const overlap = (wasp.radius + sun.radius) - distance;
+          
+          // Resolve collision
+          wasp.x -= Math.cos(angle) * overlap * 0.5;
+          wasp.y -= Math.sin(angle) * overlap * 0.5;
+          sun.x += Math.cos(angle) * overlap * 0.5;
+          sun.y += Math.sin(angle) * overlap * 0.5;
+          
+          // Calculate collision impulse
+          const vx1 = wasp.vx;
+          const vy1 = wasp.vy;
+          const vx2 = sun.vx;
+          const vy2 = sun.vy;
+          
+          wasp.vx = ((vx1 * (wasp.radius - sun.radius) + 2 * sun.radius * vx2) / (wasp.radius + sun.radius)) * config.restitution;
+          wasp.vy = ((vy1 * (wasp.radius - sun.radius) + 2 * sun.radius * vy2) / (wasp.radius + sun.radius)) * config.restitution;
+          sun.vx = ((vx2 * (sun.radius - wasp.radius) + 2 * wasp.radius * vx1) / (wasp.radius + sun.radius)) * config.restitution;
+          sun.vy = ((vy2 * (sun.radius - wasp.radius) + 2 * wasp.radius * vy1) / (wasp.radius + sun.radius)) * config.restitution;
+          
+          // Sun is hit and removed
+          suns.splice(sunIndex, 1);
+          score += 100;
+          document.getElementById('score').textContent = score;
+          
+          // Check if all suns are defeated
+          if (suns.length === 0) {
+            // Level complete, set up next level
+            setupLevel();
+          }
+        }
+      });
+    }
+    
+    // Update game physics
+    function updatePhysics() {
+      // Update wasp
+      if (wasp) {
+        if (wasp.launched) {
+          wasp.vx *= config.friction;
+          wasp.vy *= config.friction;
+          wasp.vy += config.gravity;
+          
+          wasp.x += wasp.vx;
+          wasp.y += wasp.vy;
+          
+          // Check for collisions with boundaries
+          if (wasp.x < wasp.radius) {
+            wasp.x = wasp.radius;
+            wasp.vx = -wasp.vx * config.restitution;
+          }
+          
+          if (wasp.x > canvas.width - wasp.radius) {
+            wasp.x = canvas.width - wasp.radius;
+            wasp.vx = -wasp.vx * config.restitution;
+          }
+          
+          if (wasp.y > canvas.height - wasp.radius) {
+            wasp.y = canvas.height - wasp.radius;
+            wasp.vy = -wasp.vy * config.restitution;
+            
+            // Stop wasp if it hits the ground and is moving slowly
+            if (Math.abs(wasp.vy) < 1 && Math.abs(wasp.vx) < 0.5) {
+              // Wasp has stopped, use next wasp
+              useNextWasp();
+            }
+          }
+          
+          // Check for collisions with suns
+          checkWaspSunCollisions();
+        }
+      }
+      
+      // Update suns with rope physics
+      suns.forEach(sun => {
+        sun.vx *= config.friction;
+        sun.vy *= config.friction;
+        sun.vy += config.gravity;
+        
+        // Update rope physics
+        if (sun.ropeSegments && sun.ropeSegments.length > 0) {
+          const segmentLength = sun.ropeLength / sun.ropeSegmentCount;
+          
+          // Update sun position based on rope constraints
+          const dx = sun.x - sun.ropeAnchorX;
+          const dy = sun.y - sun.ropeAnchorY;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          
+          if (distance > sun.ropeLength) {
+            const angle = Math.atan2(dy, dx);
+            sun.x = sun.ropeAnchorX + Math.cos(angle) * sun.ropeLength;
+            sun.y = sun.ropeAnchorY + Math.sin(angle) * sun.ropeLength;
+            
+            // Apply tension force
+            const tension = 0.1;
+            sun.vx -= Math.cos(angle) * tension * (distance - sun.ropeLength);
+            sun.vy -= Math.sin(angle) * tension * (distance - sun.ropeLength);
+          }
+          
+          // Update rope segments for rendering
+          sun.ropeSegments[0].x = sun.ropeAnchorX;
+          sun.ropeSegments[0].y = sun.ropeAnchorY;
+          
+          for (let i = 1; i < sun.ropeSegmentCount; i++) {
+            const prev = sun.ropeSegments[i - 1];
+            const curr = sun.ropeSegments[i];
+            
+            const dx = prev.x - curr.x;
+            const dy = prev.y - curr.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            if (distance > segmentLength) {
+              const angle = Math.atan2(dy, dx);
+              curr.x = prev.x - Math.cos(angle) * segmentLength;
+              curr.y = prev.y - Math.sin(angle) * segmentLength;
+            }
+          }
+          
+          // Attach last segment to sun
+          sun.ropeSegments[sun.ropeSegmentCount - 1].x = sun.x;
+          sun.ropeSegments[sun.ropeSegmentCount - 1].y = sun.y;
+          
+          // Smooth rope segments
+          for (let i = sun.ropeSegmentCount - 2; i > 0; i--) {
+            const next = sun.ropeSegments[i + 1];
+            const curr = sun.ropeSegments[i];
+            const prev = sun.ropeSegments[i - 1];
+            
+            curr.x = (prev.x + next.x) / 2;
+            curr.y = (prev.y + next.y) / 2;
+          }
+        }
+        
+        sun.x += sun.vx;
+        sun.y += sun.vy;
+        
+        // Update sun glow effect
+        sun.glowIntensity += 0.01 * sun.glowDirection;
+        if (sun.glowIntensity >= 1.5) {
+          sun.glowDirection = -1;
+        } else if (sun.glowIntensity <= 0.5) {
+          sun.glowDirection = 1;
+        }
+        
+        // Check for collisions with boundaries
+        if (sun.x < sun.radius) {
+          sun.x = sun.radius;
+          sun.vx = -sun.vx * config.restitution;
+        }
+        
+        if (sun.x > canvas.width - sun.radius) {
+          sun.x = canvas.width - sun.radius;
+          sun.vx = -sun.vx * config.restitution;
+        }
+        
+        if (sun.y > canvas.height - sun.radius) {
+          sun.y = canvas.height - sun.radius;
+          sun.vy = -sun.vy * config.restitution;
+        }
+      });
+    }
+    
+    // Use next wasp
+    function useNextWasp() {
+      waspsRemaining--;
+      document.getElementById('birdsRemaining').textContent = waspsRemaining;
+      
+      if (waspsRemaining > 0) {
+        createWasp();
+      } else {
+        // No wasps left, game over
+        gameOver();
+      }
+    }
+    
+    // End the game
+    function gameOver() {
+      gameState = 'gameOver';
+      
+      // Show game over screen
+      const gameOverScreen = document.getElementById('gameOver');
+      const finalScoreElement = document.getElementById('finalScore');
+      
+      finalScoreElement.textContent = score;
+      gameOverScreen.style.display = 'block';
+    }
+    
+    // Restart the game
+    function restartGame() {
+      // Reset game state
+      score = 0;
+      gameState = 'playing';
+      
+      // Hide game over screen
+      const gameOverScreen = document.getElementById('gameOver');
+      gameOverScreen.style.display = 'none';
+      
+      // Start new game
+      setupLevel();
+    }
+    
+    // Draw game objects
+    function draw() {
+      // Clear canvas
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      // Draw background
+      ctx.fillStyle = '#7f8c8d';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      
+      // Draw ground
+      ctx.fillStyle = '#2ecc71';
+      ctx.fillRect(0, canvas.height - 50, canvas.width, 50);
+      
+      // Draw traditional slingshot (right side, planted in ground)
+      const groundY = canvas.height - 50; // Ground level
+      
+      // Slingshot base (planted in ground)
+      ctx.beginPath();
+      // Main pole
+      ctx.moveTo(config.slingshotX, config.slingshotY);
+      ctx.lineTo(config.slingshotX, groundY + 10);
+      // Base in ground
+      ctx.lineTo(config.slingshotX - 20, groundY + 20);
+      ctx.lineTo(config.slingshotX + 20, groundY + 20);
+      ctx.closePath();
+      ctx.fillStyle = '#5D4037'; // Dark brown
+      ctx.fill();
+      
+      // Slingshot Y-frame
+      ctx.beginPath();
+      ctx.moveTo(config.slingshotX, config.slingshotY);
+      ctx.lineTo(config.slingshotX - 40, config.slingshotY - 90);
+      ctx.lineTo(config.slingshotX - 15, config.slingshotY - 60);
+      ctx.lineTo(config.slingshotX - 5, config.slingshotY - 20);
+      ctx.lineTo(config.slingshotX + 5, config.slingshotY - 20);
+      ctx.lineTo(config.slingshotX + 15, config.slingshotY - 60);
+      ctx.lineTo(config.slingshotX + 40, config.slingshotY - 90);
+      ctx.closePath();
+      ctx.fillStyle = '#8B4513'; // Brown
+      ctx.fill();
+      
+      // Slingshot elastic bands
+      if (isDragging && wasp) {
+        // Stretched elastic bands when dragging
+        ctx.beginPath();
+        ctx.moveTo(config.slingshotX - 20, config.slingshotY - 35);
+        ctx.quadraticCurveTo(
+          wasp.x + (config.slingshotX - wasp.x) * 0.5, 
+          wasp.y - 60, 
+          wasp.x, 
+          wasp.y
+        );
+        ctx.moveTo(config.slingshotX + 20, config.slingshotY - 35);
+        ctx.quadraticCurveTo(
+          wasp.x + (config.slingshotX - wasp.x) * 0.5, 
+          wasp.y - 60, 
+          wasp.x, 
+          wasp.y
+        );
+        ctx.strokeStyle = '#e74c3c'; // Red elastic
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else {
+        // Resting elastic bands
+        ctx.beginPath();
+        ctx.moveTo(config.slingshotX - 20, config.slingshotY - 35);
+        ctx.lineTo(config.slingshotX - 35, config.slingshotY - 70);
+        ctx.moveTo(config.slingshotX + 20, config.slingshotY - 35);
+        ctx.lineTo(config.slingshotX + 35, config.slingshotY - 70);
+        ctx.strokeStyle = '#e74c3c'; // Red elastic
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      
+      // Draw suns with ropes
+      suns.forEach(sun => {
+        // Draw rope
+        if (sun.ropeSegments && sun.ropeSegments.length > 0) {
+          ctx.beginPath();
+          ctx.moveTo(sun.ropeAnchorX, sun.ropeAnchorY);
+          
+          for (let i = 0; i < sun.ropeSegmentCount; i++) {
+            ctx.lineTo(sun.ropeSegments[i].x, sun.ropeSegments[i].y);
+          }
+          
+          ctx.strokeStyle = '#8B4513';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          
+          // Draw rope anchor
+          ctx.beginPath();
+          ctx.arc(sun.ropeAnchorX, sun.ropeAnchorY, 5, 0, Math.PI * 2);
+          ctx.fillStyle = '#5D4037';
+          ctx.fill();
+        }
+        
+        // Draw glow effect
+        const gradient = ctx.createRadialGradient(
+          sun.x, sun.y, 0,
+          sun.x, sun.y, sun.radius * sun.glowIntensity
+        );
+        gradient.addColorStop(0, 'rgba(255, 255, 0, 0.8)');
+        gradient.addColorStop(1, 'rgba(255, 255, 0, 0)');
+        
+        ctx.beginPath();
+        ctx.arc(sun.x, sun.y, sun.radius * sun.glowIntensity, 0, Math.PI * 2);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        
+        // Draw sun
+        ctx.beginPath();
+        ctx.arc(sun.x, sun.y, sun.radius, 0, Math.PI * 2);
+        ctx.fillStyle = '#f1c40f'; // Yellow color
+        ctx.fill();
+        ctx.strokeStyle = '#f39c12';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        
+        // Draw sun rays
+        for (let i = 0; i < 8; i++) {
+          const angle = (i * Math.PI / 4);
+          ctx.beginPath();
+          ctx.moveTo(
+            sun.x + Math.cos(angle) * sun.radius,
+            sun.y + Math.sin(angle) * sun.radius
+          );
+          ctx.lineTo(
+            sun.x + Math.cos(angle) * sun.radius * 1.3,
+            sun.y + Math.sin(angle) * sun.radius * 1.3
+          );
+          ctx.strokeStyle = '#f39c12';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      });
+      
+      // Draw wasp (facing left)
+      if (wasp) {
+        ctx.save();
+        ctx.translate(wasp.x, wasp.y);
+        
+        // Draw wasp body
+        ctx.beginPath();
+        ctx.ellipse(0, 0, wasp.radius, wasp.radius * 0.7, 0, 0, Math.PI * 2);
+        ctx.fillStyle = wasp.color;
+        ctx.fill();
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        
+        // Draw wasp stripes
+        ctx.fillStyle = wasp.stripeColor;
+        ctx.fillRect(-wasp.radius * 0.4, -wasp.radius * 0.7, wasp.radius * 0.8, wasp.radius * 0.3);
+        ctx.fillRect(-wasp.radius * 0.4, 0, wasp.radius * 0.8, wasp.radius * 0.3);
+        
+        // Draw wasp wings
+        ctx.beginPath();
+        ctx.ellipse(-wasp.radius * 0.3, -wasp.radius * 0.3, wasp.radius * 0.4, wasp.radius * 0.3, 0, 0, Math.PI * 2);
+        ctx.ellipse(wasp.radius * 0.3, -wasp.radius * 0.3, wasp.radius * 0.4, wasp.radius * 0.3, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.fill();
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        
+        // Draw wasp eyes (facing left)
+        ctx.beginPath();
+        ctx.arc(-wasp.radius * 0.5, -wasp.radius * 0.2, wasp.radius * 0.2, 0, Math.PI * 2);
+        ctx.arc(-wasp.radius * 0.2, -wasp.radius * 0.2, wasp.radius * 0.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+        
+        ctx.beginPath();
+        ctx.arc(-wasp.radius * 0.6, -wasp.radius * 0.2, wasp.radius * 0.1, 0, Math.PI * 2);
+        ctx.arc(-wasp.radius * 0.3, -wasp.radius * 0.2, wasp.radius * 0.1, 0, Math.PI * 2);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        
+        // Draw wasp stinger (on right side now)
+        ctx.beginPath();
+        ctx.moveTo(wasp.radius, 0);
+        ctx.lineTo(wasp.radius * 1.3, -wasp.radius * 0.2);
+        ctx.lineTo(wasp.radius * 1.3, wasp.radius * 0.2);
+        ctx.closePath();
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        
+        ctx.restore();
+      }
+    }
+    
+    // Animation loop
+    function animate() {
+      updatePhysics();
+      draw();
+      requestAnimationFrame(animate);
+    }
+    
+    // Initialize the game when the page loads
+    window.addEventListener('load', init);
+  </script>
+</body>
+</html>
